@@ -179,20 +179,23 @@ jobs:
           username: ${{ secrets.HARBOR_CENTREON_PULL_USERNAME }}
           password: ${{ secrets.HARBOR_CENTREON_PULL_TOKEN }}
 
-      - name: Pull and save image
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Pull image from Harbor and push to ghcr.io
         env:
-          DOCKER_IMAGE: ${{ vars.DOCKER_INTERNAL_REGISTRY_URL }}/${{ matrix.image }}
-          IMAGE_NAME: ${{ matrix.image }}
+          HARBOR_IMAGE: ${{ vars.DOCKER_INTERNAL_REGISTRY_URL }}/${{ matrix.image }}
+          GHCR_IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.image }}:${{ github.sha }}-${{ github.run_id }}
         run: |
           docker image prune -af
-          docker pull "${DOCKER_IMAGE}:latest"
-          docker save -o "./${IMAGE_NAME}" "${DOCKER_IMAGE}:latest"
+          docker pull "${HARBOR_IMAGE}:latest"
+          docker tag "${HARBOR_IMAGE}:latest" "${GHCR_IMAGE}"
+          docker push "${GHCR_IMAGE}"
         shell: bash
-
-      - uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
-        with:
-          path: ./${{ matrix.image }}
-          key: ${{ matrix.image }}-${{ github.sha }}-${{ github.run_id }}
 
   package-rpm:
     needs: [get-environment, generate-matrices, get-packaging-images]
@@ -211,22 +214,22 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
-      - name: Restore packaging image from cache
-        uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
-          path: ./${{ matrix.image }}
-          key: ${{ matrix.image }}-${{ github.sha }}-${{ github.run_id }}
-          fail-on-cache-miss: true
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
 
-      - name: Load packaging image
+      - name: Pull packaging image from ghcr.io
         env:
-          IMAGE_NAME: ${{ matrix.image }}
-        run: docker load --input "./${IMAGE_NAME}"
+          GHCR_IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.image }}:${{ github.sha }}-${{ github.run_id }}
+        run: docker pull "${GHCR_IMAGE}"
         shell: bash
 
       - if: ${{ matrix.spec_file == '' }}
         env:
-          DOCKER_IMAGE: ${{ vars.DOCKER_INTERNAL_REGISTRY_URL }}/${{ matrix.image }}
+          DOCKER_IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.image }}:${{ github.sha }}-${{ github.run_id }}
           VERSION: ${{ matrix.version || matrix.cpan_version }}
           RPM_DEPENDENCIES: ${{ matrix.rpm_dependencies }}
           RPM_PROVIDES: ${{ matrix.rpm_provides }}
@@ -244,20 +247,20 @@ jobs:
             -e VERSION -e RPM_DEPENDENCIES -e RPM_PROVIDES \
             -e NO_AUTO_DEPENDS -e PREINSTALL_CPANLIBS -e PREINSTALL_PACKAGES \
             -e PKG_NAME -e PKG_EXT -e DISTRIB -e REVISION \
-            "${DOCKER_IMAGE}:latest" \
+            "${DOCKER_IMAGE}" \
             bash .github/scripts/perl-cpan-libraries/package-cpan-rpm.sh
         shell: bash
 
       - if: ${{ matrix.spec_file != '' }}
         env:
-          DOCKER_IMAGE: ${{ vars.DOCKER_INTERNAL_REGISTRY_URL }}/${{ matrix.image }}
+          DOCKER_IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.image }}:${{ github.sha }}-${{ github.run_id }}
           SPEC_FILE: ${{ matrix.spec_file }}
         run: |
           docker run --rm \
             -v "$(pwd):/work" \
             --workdir /work \
             -e SPEC_FILE \
-            "${DOCKER_IMAGE}:latest" \
+            "${DOCKER_IMAGE}" \
             bash -c '
               mkdir -p ~/rpmbuild/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
               rpmbuild --undefine=_disable_source_fetch -ba "$SPEC_FILE"
@@ -362,17 +365,17 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
-      - name: Restore packaging image from cache
-        uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
         with:
-          path: ./${{ matrix.image }}
-          key: ${{ matrix.image }}-${{ github.sha }}-${{ github.run_id }}
-          fail-on-cache-miss: true
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
 
-      - name: Load packaging image
+      - name: Pull packaging image from ghcr.io
         env:
-          IMAGE_NAME: ${{ matrix.image }}
-        run: docker load --input "./${IMAGE_NAME}"
+          GHCR_IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.image }}:${{ github.sha }}-${{ github.run_id }}
+        run: docker pull "${GHCR_IMAGE}"
         shell: bash
 
       - name: Parse distrib name
@@ -383,7 +386,7 @@ jobs:
 
       - if: ${{ matrix.use_dh_make_perl == 'false' }}
         env:
-          DOCKER_IMAGE: ${{ vars.DOCKER_INTERNAL_REGISTRY_URL }}/${{ matrix.image }}
+          DOCKER_IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.image }}:${{ github.sha }}-${{ github.run_id }}
           VERSION: ${{ matrix.version || matrix.cpan_version }}
           DEB_DEPENDENCIES: ${{ matrix.deb_dependencies }}
           DEB_PROVIDES: ${{ matrix.deb_provides }}
@@ -404,13 +407,13 @@ jobs:
             -e NO_AUTO_DEPENDS -e PREINSTALL_CPANLIBS -e PREINSTALL_PACKAGES \
             -e PKG_NAME -e PKG_EXT -e DISTRIB -e REVISION \
             -e DISTRIB_SEPARATOR -e DISTRIB_SUFFIX \
-            "${DOCKER_IMAGE}:latest" \
+            "${DOCKER_IMAGE}" \
             bash .github/scripts/perl-cpan-libraries/package-cpan-deb-fpm.sh
         shell: bash
 
       - if: ${{ matrix.use_dh_make_perl == 'true' }}
         env:
-          DOCKER_IMAGE: ${{ vars.DOCKER_INTERNAL_REGISTRY_URL }}/${{ matrix.image }}
+          DOCKER_IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.image }}:${{ github.sha }}-${{ github.run_id }}
           VERSION: ${{ matrix.version || matrix.cpan_version }}
           PREINSTALL_CPANLIBS: ${{ matrix.preinstall_cpanlibs }}
           PREINSTALL_PACKAGES: ${{ matrix.preinstall_packages }}
@@ -426,7 +429,7 @@ jobs:
             -e VERSION -e PREINSTALL_CPANLIBS -e PREINSTALL_PACKAGES \
             -e PKG_NAME -e DISTRIB -e REVISION \
             -e DISTRIB_SEPARATOR -e DISTRIB_SUFFIX \
-            "${DOCKER_IMAGE}:latest" \
+            "${DOCKER_IMAGE}" \
             bash .github/scripts/perl-cpan-libraries/package-cpan-deb-dhmaker.sh
         shell: bash
 
