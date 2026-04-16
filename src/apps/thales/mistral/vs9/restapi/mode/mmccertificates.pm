@@ -189,16 +189,19 @@ sub add_certificate {
 sub manage_selection {
     my ($self, %options) = @_;
 
-    my $certificates = $options{custom}->request_api(
-        endpoint => '/certificateCas',
-        get_param => ['projection=withSignedCertificates']
-    );
+    my $response = $options{custom}->get_certificates_ca_with_signed_certificates();
+    my $certificates = $response;
+    if (ref($response) eq 'HASH' && defined($response->{content})) {
+        $certificates = $response->{content};
+    }
 
     $self->{certificates} = {};
-    foreach my $cert (@{$certificates->{content}}) {
-        $self->add_certificate(cert => $cert);
-        foreach my $mmc (@{$cert->{certificatesMmc}}) {
-            $self->add_certificate(cert => $mmc);
+    if (ref($certificates) eq 'ARRAY') {
+        foreach my $cert (@$certificates) {
+            $self->add_certificate(cert => $cert);
+            foreach my $mmc (@{$cert->{certificatesMmc}}) {
+                $self->add_certificate(cert => $mmc);
+            }
         }
     }
 }
